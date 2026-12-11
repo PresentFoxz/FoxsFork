@@ -19,7 +19,7 @@ swadgeMode_t* const allSwadgeModes[] = {
     &accelTestMode,    &atriumMode,  &canvasTestMode, &colorchordMode, &danceMode,      &factoryTestMode,
     &gamepadMode,      &gottaGoMode, &introMode,      &jukeboxMode,    &keebTestMode,   &mainMenuMode,
     &modeCh32v003test, &modeCredits, &nameTestMode,   &roboRunnerMode, &sonaTestMode,   &swadgePassTestMode,
-    &swsnCreatorMode,  &synthMode,   &tCaseMode,      &touchTestMode,  &trophyTestMode, &tunernomeMode, &BeloryMode, 
+    &swsnCreatorMode,  &synthMode,   &tCaseMode,      &touchTestMode,  &trophyTestMode, &tunernomeMode, &BelayMode, 
 };
 
 //==============================================================================
@@ -35,7 +35,7 @@ void modeListSetMenu(menu_t* menu)
 {
     // Games sub menu
     menu = startSubMenu(menu, "Games");
-    addSingleItemToMenu(menu, BeloryMode.modeName);
+    addSingleItemToMenu(menu, BelayMode.modeName);
     addSingleItemToMenu(menu, gottaGoMode.modeName);
     addSingleItemToMenu(menu, roboRunnerMode.modeName);
     menu = endSubMenu(menu);
