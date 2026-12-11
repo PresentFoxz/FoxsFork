@@ -1,0 +1,1001 @@
+//==============================================================================
+// Includes
+//==============================================================================
+
+#include <esp_heap_caps.h>
+#include "mainMenu.h"
+#include "mode_ray.h"
+#include "ray_map.h"
+#include "ray_object.h"
+#include "ray_tex_manager.h"
+#include "ray_player.h"
+#include "ray_dialog.h"
+#include "ray_pause.h"
+#include "ray_script.h"
+#include "ray_warp_screen.h"
+#include "ray_death_screen.h"
+#include "ray_credits.h"
+#include "ray_instrument.h"
+#include "2d_renderer.h"
+#include "ray_shop_dialog.h"
+#include "ray_turntable.h"
+#include "ray_cutscene.h"
+
+//==============================================================================
+// Function Prototypes
+//==============================================================================
+
+static void rayEnterMode(void);
+static void rayExitMode(void);
+static void rayMainLoop(int64_t elapsedUs);
+static void rayBackgroundDrawCallback(int16_t x, int16_t y, int16_t w, int16_t h, int16_t up, int16_t upNum);
+static bool rayMenuCb(const char* label, bool selected, uint32_t settingVal, menu_t* menu);
+static void rayInitMenu(void);
+static void rayInstrumentDacCallback(int16_t* samples, int16_t len);
+
+//==============================================================================
+// Const Variables
+//==============================================================================
+
+const char rayName[]       = "Tomi's Quest";
+const char rayPlayStr[]    = "Play";
+const char rayResetStr[]   = "Reset Data";
+const char rayConfirmStr[] = "Really Reset Data";
+const char rayCreditsStr[] = "Credits";
+const char rayExitStr[]    = "Exit";
+
+/// @brief The NVS key to save and load player data
+const char RAY_NVS_KEY[] = "ray";
+
+/**
+ * @brief Metadata for each map including name, BGM, and NVS key for visited tiles
+ *
+ * Map IDs for quick reference:
+ * 0  Tomi's House
+ * 1  Fairy Glen
+ * 2  Secluded Woods
+ * 3  The Clearing
+ * 4  The Great DeeJay Tree
+ * 5  Gaylordia Field
+ * 6  Dungeon 1
+ * 7  Dungeon 2
+ * 8  Dungeon 3
+ * 9  Dungeon 4
+ * 10 Town Square
+ * 11 Fredward's Item Shop
+ * 12 Mayor's House
+ * 13 Shrine of the Great Fairies
+ */
+const rayMapMetadata_t mapMetadata[] = {
+    {
+        .name       = "Tomi's House",
+        .visitedKey = "tqvth",
+        .style      = MS_FOREST,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = TOMIS_HOUSE_RMH,
+    },
+    {
+        .name       = "Fairy Glen",
+        .visitedKey = "tqvfg",
+        .style      = MS_FOREST,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = FAIRY_GLEN_RMH,
+    },
+    {
+        .name       = "Secluded Woods",
+        .visitedKey = "tqvsw",
+        .style      = MS_FOREST,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = SECLUDED_WOODS_RMH,
+    },
+    {
+        .name       = "The Clearing",
+        .visitedKey = "tqvtc",
+        .style      = MS_FOREST,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = THE_CLEARING_RMH,
+    },
+    {
+        .name       = "The Great DeeJay Tree",
+        .visitedKey = "tqvdj",
+        .style      = MS_FOREST,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = THE_GREAT_DEEJAY_TREE_RMH,
+    },
+    {
+        .name       = "Gaylordia Field",
+        .visitedKey = "tqvgf",
+        .style      = MS_FIELD,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = GAYLORDIA_FIELD_RMH,
+    },
+    {
+        .name       = "Dungeon 1",
+        .visitedKey = "tqvd1",
+        .style      = MS_DUNGEON,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = DUNGEON_1_RMH,
+    },
+    {
+        .name       = "Dungeon 2",
+        .visitedKey = "tqvd2",
+        .style      = MS_DUNGEON,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = DUNGEON_2_RMH,
+    },
+    {
+        .name       = "Dungeon 3",
+        .visitedKey = "tqvd3",
+        .style      = MS_DUNGEON,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = DUNGEON_3_RMH,
+    },
+    {
+        .name       = "Dungeon 4",
+        .visitedKey = "tqvd4",
+        .style      = MS_DUNGEON,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = DUNGEON_4_RMH,
+    },
+    {
+        .name       = "Town Square",
+        .visitedKey = "tqvts",
+        .style      = MS_TOWN,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = TOWN_SQUARE_RMH,
+    },
+    {
+        .name       = "Fredward's Item Shop",
+        .visitedKey = "tqvis",
+        .style      = MS_BUILDING,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = FREDWARDS_ITEM_SHOP_RMH,
+    },
+    {
+        .name       = "Mayor's House",
+        .visitedKey = "tqvmh",
+        .style      = MS_BUILDING,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = MAYORS_HOUSE_RMH,
+    },
+    {
+        .name       = "Shrine of the Great Fairies",
+        .visitedKey = "tqvsg",
+        .style      = MS_DUNGEON,
+        .bgmFile    = ADVENTURE_AWAITS_MID,
+        .mapFile    = SHRINE_OF_THE_GREAT_FAIRIES_RMH,
+    },
+};
+
+const char TOMIS_QUEST_FINISHED[] = "tq_finished";
+
+// Modify the following with your trophies
+const trophyData_t tqTrophies[] = {
+    {
+        .title       = "You've Made Your Point",
+        .description = "Show the Great DeJay Tree you're serious",
+        .image       = SILVER_TROPHY_WSG,
+        .type        = TROPHY_TYPE_TRIGGER,
+        .difficulty  = TROPHY_DIFF_MEDIUM,
+        .maxVal      = 1,
+    },
+    {
+        .title       = "Bad Influence",
+        .description = "He's just gonna buy synths, isn't he",
+        .image       = KID_1_WSG,
+        .type        = TROPHY_TYPE_TRIGGER,
+        .difficulty  = TROPHY_DIFF_HARD,
+        .maxVal      = 1,
+    },
+    {
+        .title       = "You did it!",
+        .description = "Completed the Great Fairy Trials",
+        .image       = WINGED_TROPHY_WSG,
+        .type        = TROPHY_TYPE_TRIGGER,
+        .difficulty  = TROPHY_DIFF_EXTREME,
+        .maxVal      = 1,
+    },
+};
+
+// Individual mode settings
+const trophySettings_t tqTrophySettings = {
+    .drawFromBottom   = false,
+    .staticDurationUs = DRAW_STATIC_US * 6,
+    .slideDurationUs  = DRAW_SLIDE_US,
+    .namespaceKey     = rayName,
+};
+
+// This is passed to the swadgeMode_t
+const trophyDataList_t tqTrophyData = {
+    .settings = &tqTrophySettings,
+    .list     = tqTrophies,
+    .length   = ARRAY_SIZE(tqTrophies),
+};
+
+//==============================================================================
+// Variables
+//==============================================================================
+
+swadgeMode_t rayMode = {
+    .modeName                 = rayName,
+    .wifiMode                 = NO_WIFI,
+    .overrideUsb              = true, // Not actually doing anything, just don't init USB
+    .usesAccelerometer        = false,
+    .usesThermometer          = false,
+    .overrideSelectBtn        = false,
+    .fnEnterMode              = rayEnterMode,
+    .fnExitMode               = rayExitMode,
+    .fnMainLoop               = rayMainLoop,
+    .fnAudioCallback          = NULL,
+    .fnBackgroundDrawCallback = rayBackgroundDrawCallback,
+    .fnEspNowRecvCb           = NULL,
+    .fnEspNowSendCb           = NULL,
+    .fnAdvancedUSB            = NULL,
+    .fnDacCb                  = NULL,
+    .fnAddToSwadgePassPacket  = NULL,
+    .trophyData               = &tqTrophyData,
+};
+
+ray_t* ray;
+
+//==============================================================================
+// Functions
+//==============================================================================
+
+/**
+ * @brief Enter the Ray mode and initialize everything
+ */
+static void rayEnterMode(void)
+{
+    // Allocate memory
+    ray = heap_caps_calloc(1, sizeof(ray_t), MALLOC_CAP_8BIT);
+
+    // Initialize the menu
+    rayInitMenu();
+
+    // Initialize texture manager and environment textures
+    loadEnvTextures(ray);
+
+    // Set BGM to loop
+    globalMidiPlayerGet(MIDI_BGM)->loop = true;
+
+    // Load songs
+    for (int32_t sIdx = 0; sIdx < ARRAY_SIZE(mapMetadata); sIdx++)
+    {
+        midiFile_t* mapBgm = heap_caps_calloc(1, sizeof(midiFile_t), MALLOC_CAP_8BIT);
+        loadMidiFile(mapMetadata[sIdx].bgmFile, mapBgm, true);
+        push(&ray->bgmSongs, mapBgm);
+    }
+
+    // Load SFX
+    loadMidiFile(R_DOOR_OPEN_MID, &ray->sfx_door_open, true);
+    loadMidiFile(R_E_DAMAGE_MID, &ray->sfx_e_damage, true);
+    loadMidiFile(R_E_FREEZE_MID, &ray->sfx_e_freeze, true);
+    loadMidiFile(R_P_CHARGE_MID, &ray->sfx_p_charge, true);
+    loadMidiFile(R_P_DAMAGE_MID, &ray->sfx_p_damage, true);
+    loadMidiFile(R_P_SHOOT_MID, &ray->sfx_p_shoot, true);
+    loadMidiFile(R_E_BLOCK_MID, &ray->sfx_e_block, true);
+    loadMidiFile(R_E_DEAD_MID, &ray->sfx_e_dead, true);
+    loadMidiFile(R_ITEM_GET_MID, &ray->sfx_item_get, true);
+    loadMidiFile(R_P_CHARGE_MID, &ray->sfx_p_charge_start, true);
+    loadMidiFile(R_P_MISSILE_MID, &ray->sfx_p_missile, true);
+    loadMidiFile(R_P_ICE_MID, &ray->sfx_p_ice, true);
+    loadMidiFile(R_P_XRAY_MID, &ray->sfx_p_xray, true);
+    loadMidiFile(R_WARP_MID, &ray->sfx_warp, true);
+    loadMidiFile(R_LAVA_DMG_MID, &ray->sfx_lava_dmg, true);
+    loadMidiFile(R_HEALTH_MID, &ray->sfx_health, true);
+    loadMidiFile(R_GAME_OVER_MID, &ray->sfx_game_over, true);
+
+    loadMidiFile(DORIAS_LULLABY_FIRST_MID, &ray->song_lullaby_first, true);
+    loadMidiFile(DORIAS_LULLABY_SHORT_MID, &ray->song_lullaby_short, true);
+    loadMidiFile(DORIAS_LULLABY_FULL_MID, &ray->song_lullaby_full, true);
+    loadMidiFile(SAINTS_MID, &ray->song_saints, true);
+
+    // Set the menu as the screen
+    raySwitchToScreen(RAY_MENU);
+
+    // Start a blink for dialog and pause and such
+    ray->blinkTimer = BLINK_US;
+
+    // Initialize instrument oscillators
+    swSynthInitOscillator(&ray->lOsc, SHAPE_SINE, 440, 0);
+    swSynthInitOscillator(&ray->rOsc, SHAPE_SINE, 440, 0);
+    ray->oscillators[0] = &ray->lOsc;
+    ray->oscillators[1] = &ray->rOsc;
+
+    // Turn off LEDs
+    led_t leds[CONFIG_NUM_LEDS] = {0};
+    setLeds(leds, CONFIG_NUM_LEDS);
+
+    // Set frame rate to 50 FPS
+    setFrameRateUs(1000000 / 50);
+
+    // Check if a custom level should be loaded from NVS (a local file)
+    size_t fLen = 0;
+    if (cnfsGetFile(CNFS_NUM_FILES, &fLen) && fLen > 0)
+    {
+        // Immediately start the game if a custom level is provided
+        rayStartGame();
+    }
+}
+
+/**
+ * @brief Exit the ray mode and free all allocated memory
+ */
+static void rayExitMode(void)
+{
+    // Free menu
+    deinitMenu(ray->menu);
+    deinitMenuZorldoRenderer(ray->renderer);
+
+    // Free map, scripts, enemies, scenery, bullets, etc.
+    rayFreeCurrentState(ray);
+
+    // Free the textures
+    freeAllTex(ray);
+
+    // Free songs
+    while (ray->bgmSongs.length)
+    {
+        midiFile_t* bgm = pop(&ray->bgmSongs);
+        unloadMidiFile(bgm);
+        heap_caps_free(bgm);
+    }
+
+    // Free SFX
+    unloadMidiFile(&ray->sfx_door_open);
+    unloadMidiFile(&ray->sfx_e_damage);
+    unloadMidiFile(&ray->sfx_e_freeze);
+    unloadMidiFile(&ray->sfx_p_charge);
+    unloadMidiFile(&ray->sfx_p_damage);
+    unloadMidiFile(&ray->sfx_p_shoot);
+    unloadMidiFile(&ray->sfx_e_block);
+    unloadMidiFile(&ray->sfx_e_dead);
+    unloadMidiFile(&ray->sfx_item_get);
+    unloadMidiFile(&ray->sfx_p_charge_start);
+    unloadMidiFile(&ray->sfx_p_missile);
+    unloadMidiFile(&ray->sfx_p_ice);
+    unloadMidiFile(&ray->sfx_p_xray);
+    unloadMidiFile(&ray->sfx_warp);
+    unloadMidiFile(&ray->sfx_lava_dmg);
+    unloadMidiFile(&ray->sfx_health);
+    unloadMidiFile(&ray->sfx_game_over);
+
+    unloadMidiFile(&ray->song_lullaby_first);
+    unloadMidiFile(&ray->song_lullaby_short);
+    unloadMidiFile(&ray->song_lullaby_full);
+    unloadMidiFile(&ray->song_saints);
+
+    // Free the game state
+    heap_caps_free(ray);
+}
+
+/**
+ * @brief Free allocated memory for the current state, but not assets like textures, fonts, or songs
+ *
+ * @param cRay The entire game state
+ */
+void rayFreeCurrentState(ray_t* cRay)
+{
+    // Zero and NULL the door timer
+    ray->doorTimer = 0;
+    // Dialog variables
+    ray->dialogText     = NULL;
+    ray->nextDialogText = NULL;
+    ray->dialogPortrait = NULL;
+    ray->btnLockoutUs   = 0;
+    // Pause menu variables
+    ray->blinkTimer = 0;
+    ray->blink      = false;
+
+    // Set invalid IDs for all bullets
+    for (uint16_t objIdx = 0; objIdx < MAX_RAY_BULLETS; objIdx++)
+    {
+        ray->bullets[objIdx].c.id = -1;
+    }
+
+    // Empty all lists
+    rayEnemy_t* poppedEnemy = NULL;
+    while (NULL != (poppedEnemy = pop(&cRay->enemies)))
+    {
+        heap_caps_free(poppedEnemy);
+    }
+
+    rayObjCommon_t* poppedItem = NULL;
+    while (NULL != (poppedItem = pop(&cRay->items)))
+    {
+        heap_caps_free(poppedItem);
+    }
+
+    rayObjCommon_t* poppedScenery = NULL;
+    while (NULL != (poppedScenery = pop(&cRay->scenery)))
+    {
+        heap_caps_free(poppedScenery);
+    }
+
+    // Free the scripts
+    freeScripts(cRay);
+    // Free the map
+    freeRayMap(&cRay->map);
+}
+
+/**
+ * @brief This function is called from the main loop. It does everything
+ *
+ * @param elapsedUs The time elapsed since the last time this function was called.
+ */
+static void rayMainLoop(int64_t elapsedUs)
+{
+    // Run a button lockout, regardless of mode
+    if (0 < ray->btnLockoutUs)
+    {
+        ray->btnLockoutUs -= elapsedUs;
+        if (0 >= ray->btnLockoutUs)
+        {
+            ray->btnLockoutUs = 0;
+            // Restart blinks when the lockout ends
+            ray->blink      = true;
+            ray->blinkTimer = BLINK_US;
+        }
+    }
+
+    // Run a timer to blink things
+    ray->blinkTimer -= elapsedUs;
+    while (0 >= ray->blinkTimer)
+    {
+        ray->blink = !ray->blink;
+        ray->blinkTimer += BLINK_US;
+    }
+
+    // 0 is red
+    // 85 is green
+    // 170 is blue
+    // If the LED is not at the target hue
+    if (ray->ledHue != ray->targetLedHue)
+    {
+        ray->ledTimer -= elapsedUs;
+        while (0 >= ray->ledTimer)
+        {
+            ray->ledTimer += 7812;
+
+            // Find the decision point to either increment or decrement to the target
+            int32_t decisionPoint = (ray->targetLedHue + 128) % 256;
+            bool shouldIncrement  = false;
+            if (decisionPoint < ray->targetLedHue)
+            {
+                if ((decisionPoint < ray->ledHue) && (ray->ledHue < ray->targetLedHue))
+                {
+                    shouldIncrement = true;
+                }
+                else
+                {
+                    shouldIncrement = false;
+                }
+            }
+            else
+            {
+                if ((ray->targetLedHue < ray->ledHue) && (ray->ledHue < decisionPoint))
+                {
+                    shouldIncrement = false;
+                }
+                else
+                {
+                    shouldIncrement = true;
+                }
+            }
+
+            // Adjust the hue with wraparound
+            if (shouldIncrement)
+            {
+                ray->ledHue = (ray->ledHue + 1) % 255;
+            }
+            else
+            {
+                if (0 == ray->ledHue)
+                {
+                    ray->ledHue = 255;
+                }
+                else
+                {
+                    ray->ledHue--;
+                }
+            }
+        }
+    }
+
+    switch (ray->screen)
+    {
+        case RAY_MENU:
+        {
+            // Check buttons
+            buttonEvt_t evt = {0};
+            while (checkButtonQueueWrapper(&evt))
+            {
+                ray->menu = menuButton(ray->menu, evt);
+                if (ray->wasReset)
+                {
+                    ray->wasReset = false;
+                    // Return up one level
+                    ray->menu = ray->menu->parentMenu;
+                }
+            }
+            // Draw the menu
+            drawMenuZorldo(ray->menu, ray->renderer, elapsedUs);
+            break;
+        }
+        case RAY_GAME:
+        {
+            // Draw foreground first to line up with background
+            drawForeground2d(ray);
+
+            // If the camera is not scripted, follow the player
+            if (false == ray->p.cameraScripted)
+            {
+                rayCenterCameraOnPlayer(ray);
+
+                // If the current tile hasn't been visited in free-camera mode, mark the screen as visited
+                // This handles the case where the player enters a new map
+                if (NOT_VISITED == ray->map.visitedTiles[FROM_FX(ray->p.posY) * ray->map.w + FROM_FX(ray->p.posX)])
+                {
+                    markScreenVisited(ray);
+                }
+            }
+            else
+            {
+                // Otherwise move the camera to the target
+                update2dCamera(ray, elapsedUs);
+            }
+
+            // Only run this code when the camera is settled
+            if (ray->camera.x == ray->p.cameraTarget.x && ray->camera.y == ray->p.cameraTarget.y)
+            {
+                // Check buttons for the player and move player accordingly
+                rayPlayerCheckButtons(ray, elapsedUs);
+
+                // Check the joystick for the player and update loadout accordingly
+                rayPlayerCheckJoystick(ray, elapsedUs);
+
+                // Check for floor effects
+                rayPlayerCheckFloorEffect(ray, elapsedUs);
+
+                // Move objects including enemies and bullets
+                moveRayObjects(ray, elapsedUs);
+
+                // Check for collisions between the moved player, enemies, and bullets
+                checkRayCollisions(ray);
+
+                // Check for time-based scripts
+                checkScriptTime(ray, elapsedUs);
+                // Update the camera position
+
+                // If the player has died
+                if (0 >= ray->p.health)
+                {
+                    // load the last save
+                    rayStartGame();
+
+                    // Show the death screen
+                    rayShowDeathScreen(ray);
+                }
+                // If the warp timer is active
+                else if (ray->warpTimerUs > 0)
+                {
+                    // Switch to showing the warp screen
+                    raySwitchToScreen(RAY_WARP_SCREEN);
+                }
+                // Show credits if it's in the game state and it should
+                // It may switch to the dialog state while credits are pending
+                else if ((RAY_GAME == ray->screen) && (ray->shouldShowCredits))
+                {
+                    ray->shouldShowCredits = false;
+                    rayShowCredits(ray);
+                }
+            }
+            break;
+        }
+        case RAY_INSTRUMENT:
+        {
+            // Check buttons
+            rayInstrumentCheckButtons(ray);
+            // Draw game foreground
+            drawForeground2d(ray);
+            update2dCamera(ray, elapsedUs);
+            // Draw instrument UI on top of that
+            rayInstrumentRender(ray, elapsedUs);
+            break;
+        }
+        case RAY_TURNTABLE:
+        {
+            // Check buttons
+            rayTurntableCheckButtons(ray);
+
+            // Draw game foreground
+            drawForeground2d(ray);
+            update2dCamera(ray, elapsedUs);
+
+            // Draw instrument UI on top of that
+            rayTurntableRender(ray, elapsedUs);
+            break;
+        }
+        case RAY_SHOP_DIALOG:
+        {
+            // Draw game foreground
+            drawForeground2d(ray);
+            update2dCamera(ray, elapsedUs);
+            // Render dialog on top of that
+            rayShopDialogRender(ray, elapsedUs);
+            // Check buttons
+            rayShopDialogCheckButtons(ray);
+            break;
+        }
+        case RAY_DIALOG:
+        {
+            // Render first
+            rayDialogRender(ray, elapsedUs);
+            // Then check buttons
+            rayDialogCheckButtons(ray);
+            break;
+        }
+        case RAY_CUTSCENE:
+        {
+            // Check buttons first
+            rayCutsceneCheckButtons(ray);
+
+            // Draw normal foreground
+            drawForeground2d(ray);
+            update2dCamera(ray, elapsedUs);
+
+            // Draw cutscene on opt
+            rayCutsceneRender(ray, elapsedUs);
+            break;
+        }
+        case RAY_PAUSE:
+        {
+            // Render first
+            rayPauseRender(ray, elapsedUs);
+            // Then check buttons
+            rayPauseCheckButtons(ray);
+            break;
+        }
+        case RAY_WARP_SCREEN:
+        {
+            // Only render
+            rayWarpScreenRender(ray, elapsedUs);
+            break;
+        }
+        case RAY_DEATH_SCREEN:
+        {
+            rayDeathScreenRender(ray, elapsedUs);
+            break;
+        }
+        case RAY_CREDITS:
+        {
+            rayCreditsRender(ray, elapsedUs);
+            break;
+        }
+    }
+}
+
+/**
+ * @brief This function is called when the display driver wishes to update a section of the background
+ * This is used to draw the first layer: the floor and ceiling
+ *
+ * @param x the x coordinate that should be updated
+ * @param y the x coordinate that should be updated
+ * @param w the width of the rectangle to be updated
+ * @param h the height of the rectangle to be updated
+ * @param up update number, ignored
+ * @param numUp update number denominator, ignored
+ */
+static void rayBackgroundDrawCallback(int16_t x, int16_t y, int16_t w, int16_t h, int16_t up, int16_t upNum)
+{
+    switch (ray->screen)
+    {
+        case RAY_MENU:
+        case RAY_DIALOG:
+        case RAY_DEATH_SCREEN:
+        case RAY_PAUSE:
+        case RAY_CREDITS:
+        {
+            // Do nothing
+            break;
+        }
+        case RAY_SHOP_DIALOG:
+        case RAY_INSTRUMENT:
+        case RAY_GAME:
+        case RAY_TURNTABLE:
+        case RAY_CUTSCENE:
+        {
+            drawBackground2d(ray, y, y + h);
+            break;
+        }
+        case RAY_WARP_SCREEN:
+        {
+            drawWarpBackground(x, y, w, h);
+            break;
+        }
+    }
+}
+
+/**
+ * @brief Handle menu callbacks
+ *
+ * @param label The menu option selected or scrolled to
+ * @param selected if the menu option was selected
+ * @param settingVal The setting value, if this is a setting
+ */
+static bool rayMenuCb(const char* label, bool selected, uint32_t settingVal, menu_t* menu)
+{
+    if (selected)
+    {
+        if (label == rayPlayStr)
+        {
+            rayStartGame();
+        }
+        else if (label == rayConfirmStr)
+        {
+            // Wipe NVM
+            eraseNvsKey(RAY_NVS_KEY);
+            for (int16_t kIdx = 0; kIdx < ARRAY_SIZE(mapMetadata); kIdx++)
+            {
+                eraseNvsKey(mapMetadata[kIdx].visitedKey);
+            }
+            // Return up one menu
+            ray->wasReset = true;
+        }
+        else if (label == rayCreditsStr)
+        {
+            rayShowCredits(ray);
+        }
+        else if (label == rayExitStr)
+        {
+            switchToSwadgeMode(&mainMenuMode);
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Start the game from the menu
+ */
+void rayStartGame(void)
+{
+    // Stop the buzzer to not interfere with loading data
+    globalMidiPlayerStop(true);
+
+    // Clear all lists
+    rayFreeCurrentState(ray);
+
+    // Load player data from NVM
+    bool initFromScratch      = initializePlayer(ray);
+    vec_t loadedCameraTarget  = ray->p.cameraTarget;
+    bool loadedCameraScripted = ray->p.cameraScripted;
+
+    // Load the map and object data
+    q24_8 pStartX = 0, pStartY = 0;
+    loadRayMap(ray->p.mapId, ray, &pStartX, &pStartY, true);
+
+    // If the player was initialized from scratch
+    if (initFromScratch)
+    {
+        // Set the starting position from the map
+        ray->p.posX = pStartX;
+        ray->p.posY = pStartY;
+
+        // Assuming the starting position is safe
+        ray->ps.lastGoodCell.x = FROM_FX(ray->p.posX);
+        ray->ps.lastGoodCell.y = FROM_FX(ray->p.posY);
+
+        // Save the starting position
+        raySaveGame(ray);
+    }
+    else
+    {
+        // Overwrite camera data set by map
+        ray->camera           = loadedCameraTarget;
+        ray->p.cameraTarget   = loadedCameraTarget;
+        ray->p.cameraScripted = loadedCameraScripted;
+    }
+
+    // Set the default hue (blue)
+    ray->targetLedHue = 170;
+
+    // Set the initial screen
+    raySwitchToScreen(RAY_GAME);
+
+    // Check script from entering the initial cell
+    checkScriptEnter(ray, FROM_FX(ray->p.posX), FROM_FX(ray->p.posY));
+}
+
+/**
+ * @brief Switch to a new ray screen, initialize as necessary
+ *
+ * @param newScreen The new screen to switch to
+ */
+void raySwitchToScreen(rayScreen_t newScreen)
+{
+    // Set the new screen
+    ray->screen = newScreen;
+
+    // Assume MIDI output
+    rayMode.fnDacCb = NULL;
+
+    // Clear the cutscene, just in case
+    // Don't clear during the instrument tutorial, which is in the middle of a cutscene
+    if (NULL != ray->cutscene && false == ray->instrumentTutorial)
+    {
+        deinitCutscene(ray->cutscene);
+        ray->cutscene = NULL;
+    }
+
+    // Switch the player sprite back in case it was tweaked by RAY_INSTRUMENT singing
+    if (ray->p.i.haveEwiOfTime)
+    {
+        ray->ps.isTomi = false;
+        // Hyut sprite will be selected on next animation
+    }
+    else
+    {
+        ray->ps.isTomi = true;
+        ray->ps.sprite = ray->ps.spritesTomi[0];
+    }
+
+    // Clear button state to not have lingering directional input
+    ray->btnState         = 0;
+    ray->ps.pbaDown       = false;
+    ray->ps.pbaDownTimeUs = 0;
+
+    // Initialize depending on the screen
+    switch (newScreen)
+    {
+        case RAY_MENU:
+        {
+            globalMidiPlayerStop(true);
+            // Reinit menu
+            rayInitMenu();
+            break;
+        }
+        case RAY_INSTRUMENT:
+        {
+            ray->is.lTouchZone     = -1;
+            ray->is.rTouchZone     = -1;
+            ray->is.notesActive    = 0;
+            ray->is.noteHistory    = 0xFFFFFFFF;
+            ray->is.lastPlayedSong = NULL;
+            globalMidiPlayerPauseAll();
+
+            rayMode.fnDacCb = rayInstrumentDacCallback;
+
+            // Switch player to Tomi
+            ray->ps.isTomi = true;
+            break;
+        }
+        case RAY_TURNTABLE:
+        {
+            // Clear turntable state
+            memset(&ray->ts, 0, sizeof(ray->ts));
+            rayTurntableInit(ray);
+            break;
+        }
+        case RAY_GAME:
+        case RAY_SHOP_DIALOG:
+        case RAY_DIALOG:
+        case RAY_PAUSE:
+        case RAY_WARP_SCREEN:
+        case RAY_DEATH_SCREEN:
+        case RAY_CREDITS:
+        default:
+        {
+            break;
+        }
+    }
+}
+
+/**
+ * @brief Initialize the main menu
+ */
+static void rayInitMenu(void)
+{
+    // Tear down old menu, if it exists
+    if (NULL != ray->renderer)
+    {
+        deinitMenuZorldoRenderer(ray->renderer);
+    }
+    if (NULL != ray->menu)
+    {
+        deinitMenu(ray->menu);
+    }
+
+    // Initialize new one
+    ray->menu = initMenu(rayName, rayMenuCb);
+    addSingleItemToMenu(ray->menu, rayPlayStr);
+    ray->menu = startSubMenu(ray->menu, rayResetStr);
+    addSingleItemToMenu(ray->menu, rayConfirmStr);
+    ray->menu = endSubMenu(ray->menu);
+    addSingleItemToMenu(ray->menu, rayCreditsStr);
+    addSingleItemToMenu(ray->menu, rayExitStr);
+
+    // Initialize a renderer
+    ray->renderer = initMenuZorldoRenderer(NULL, NULL);
+}
+
+/**
+ * @brief A callback which requests DAC samples from the application
+ *
+ * @param samples A buffer to fill with 8 bit unsigned DAC samples
+ * @param len The length of the buffer to fill
+ */
+static void rayInstrumentDacCallback(int16_t* samples, int16_t len)
+{
+    while (len--)
+    {
+        *samples++ = swSynthMixOscillators(ray->oscillators, ARRAY_SIZE(ray->oscillators));
+    }
+}
+
+/**
+ * @brief Get all of the game state. This can be called from within callbacks that can't take ray_t* as an argument
+ *
+ * @return The entire game state
+ */
+ray_t* getRayState(void)
+{
+    return ray;
+}
+
+/**
+ * @brief Get metadata for a given map index
+ *
+ * @param idx The map index, see mapMetadata[]
+ * @return A pointer to the map's metadata
+ */
+const rayMapMetadata_t* getRayMapMetadata(uint32_t idx)
+{
+    if (idx < ARRAY_SIZE(mapMetadata))
+    {
+        return &mapMetadata[idx];
+    }
+    return NULL;
+}
+
+/**
+ * @brief Get the default floor tile for the current map style
+ *
+ * @return The default floor tile for the current map
+ */
+rayMapCellType_t rayGetDefaultFloor(void)
+{
+    switch (mapMetadata[ray->p.mapId].style)
+    {
+        case MS_DUNGEON:
+        {
+            return BG_FLOOR_DUNGEON;
+        }
+        default:
+        {
+            return BG_FLOOR_GRASS;
+        }
+    }
+    return BG_FLOOR_GRASS;
+}
+
+/**
+ * @brief Get the default floor tile for the current map style
+ *
+ * @return The default floor tile for the current map
+ */
+rayMapCellType_t rayGetDefaultDoor(void)
+{
+    switch (mapMetadata[ray->p.mapId].style)
+    {
+        case MS_DUNGEON:
+        {
+            return BG_DOOR_DUNGEON;
+        }
+        default:
+        {
+            return BG_DOOR_DUNGEON;
+        }
+    }
+    return BG_DOOR_DUNGEON;
+}

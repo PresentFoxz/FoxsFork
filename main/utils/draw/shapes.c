@@ -10,7 +10,9 @@
 #include "hdw-tft.h"
 #include "shapes.h"
 #include "fill.h"
+#include "geometry.h"
 #include "macros.h"
+#include "trigonometry.h"
 
 //==============================================================================
 // Defines
@@ -215,7 +217,7 @@ void drawLineFast(int16_t x0, int16_t y0, int16_t x1, int16_t y1, paletteColor_t
     int cy            = y0;
 
     // Checks if both edges are outside of bounds
-    // This is a simple, yet incomplete line clipping algorithm similar to Cohen–Sutherland
+    // This is a simple, yet incomplete line clipping algorithm similar to Cohen-Sutherland
     // that ignores more complex cases of diagonal lines outside the viewing area
     if ((x0 < 0 && x1 < 0) || (x0 >= TFT_WIDTH && x1 >= TFT_WIDTH) || //
         (y0 < 0 && y1 < 0) || (y0 >= TFT_HEIGHT && y1 >= TFT_HEIGHT))
@@ -1103,6 +1105,82 @@ void drawEllipse(int xm, int ym, int a, int b, paletteColor_t col)
 }
 
 /**
+ * @brief Draw a filled ellipse
+ *
+ * @param xm The X coordinate of the center of the ellipse
+ * @param ym The Y coordinate of the center of the ellipse
+ * @param a The X radius of the ellipse
+ * @param b The Y radius of the ellipse
+ * @param col The color to draw
+ */
+void drawEllipseFilled(int xm, int ym, int a, int b, paletteColor_t col)
+{
+    paletteColor_t* fb = getPxTftFramebuffer();
+    bool skipDraw      = false;
+
+    long x = -a, y = 0;                      /* II. quadrant from bottom left to top right */
+    long e2 = b, dx = (1 + 2 * x) * e2 * e2; /* error increment  */
+    long dy = x * x, err = dx + dy;          /* error of 1.step */
+
+    do
+    {
+        // Only fill a new row when Y changes
+        if (!skipDraw)
+        {
+            // Find where X starts and ends on this row, clamped to the display
+            int xMin   = xm + x;
+            xMin       = CLAMP(xMin, 0, TFT_WIDTH);
+            int xMax   = xm - x;
+            xMax       = CLAMP(xMax, 0, TFT_WIDTH);
+            int xWidth = xMax - xMin;
+
+            // Fill a row of the lower half of the circle, if on screen
+            int ymp = (ym + y);
+            if (0 <= ymp && ymp < TFT_HEIGHT)
+            {
+                memset(&fb[TFT_WIDTH * ymp + xMin], col, xWidth);
+            }
+
+            // Fill a row of the upper half of the circle, if on screen
+            int ymn = (ym - y);
+            if (0 <= ymn && ymn < TFT_HEIGHT)
+            {
+                memset(&fb[TFT_WIDTH * ymn + xMin], col, xWidth);
+            }
+        }
+        else
+        {
+            skipDraw = false;
+        }
+
+        e2 = 2 * err;
+
+        if (e2 >= dx)
+        {
+            x++;
+            err += dx += 2 * (long)b * b;
+        } /* x step */
+
+        if (e2 <= dy)
+        {
+            y++;
+            err += dy += 2 * (long)a * a;
+        } /* y step */
+        else
+        {
+            skipDraw = true;
+        }
+    } while (x <= 0);
+
+    /* too early stop for flat ellipses with a=1, */
+    if (y < b)
+    {
+        /* -> finish tip of ellipse */
+        drawLineFast(xm, ym - b, xm, ym + b, col);
+    }
+}
+
+/**
  * @brief Helper function to draw the outline of a circle with translation and scaling
  *
  * @param xm The X coordinate of the center of the circle
@@ -1341,42 +1419,67 @@ static void drawCircleFilledInner(int xm, int ym, int r, paletteColor_t col, int
  */
 void drawCircleOutline(int xm, int ym, int r, int stroke, paletteColor_t col)
 {
-    SETUP_FOR_TURBO();
+    paletteColor_t* dispPx = getPxTftFramebuffer();
 
     // Outer circle
-    int x = -r, y = 0, err = 2 - 2 * r; /* bottom left to top right */
+    int r_outer   = r;
+    int x_outer   = -r_outer;
+    int y_outer   = 0;
+    int err_outer = 2 - 2 * r_outer; /* bottom left to top right */
 
     // Inner circle
-    int r_inner = r - stroke;
-    int x_inner = -r_inner, y_inner = 0, err_inner = 2 - 2 * r_inner; /* bottom left to top right */
+    int r_inner   = r - stroke;
+    int x_inner   = -r_inner;
+    int y_inner   = 0;
+    int err_inner = 2 - 2 * r_inner; /* bottom left to top right */
 
-    // Iterates over Y
+    // Only draw new horizontal lines when Y changes
+    // This prevents over-draw
+    bool newline = true;
+
     do
     {
-        // Iterates over X
-        for (int lineX = xm + x; lineX <= xm - x; lineX++)
+        if (newline)
         {
-            // Only draw the outline
-            if (lineX < (xm + x_inner) || lineX > (xm - x_inner))
+            newline = false;
+
+            // Get the start and end points for the two horizontal lines at the Y
+            int xStart_l = CLAMP(xm + x_outer, 0, TFT_WIDTH - 1);
+            int xEnd_l   = CLAMP(xm + x_inner, 0, TFT_WIDTH - 1);
+            int xStart_r = CLAMP(xm - x_inner, 0, TFT_WIDTH - 1);
+            int xEnd_r   = CLAMP(xm - x_outer, 0, TFT_WIDTH - 1);
+
+            // Only memset if vertically in bounds
+            int yStart = ym - y_outer;
+            if (0 <= yStart && yStart < TFT_HEIGHT)
             {
-                TURBO_SET_PIXEL_BOUNDS(lineX, (ym - y), col);
-                TURBO_SET_PIXEL_BOUNDS(lineX, (ym + y), col);
+                memset(&dispPx[yStart * TFT_WIDTH + xStart_l], col, xEnd_l - xStart_l);
+                memset(&dispPx[yStart * TFT_WIDTH + xStart_r], col, xEnd_r - xStart_r);
+            }
+
+            // Only memset if vertically in bounds
+            int yEnd = ym + y_outer - 1;
+            if (0 <= yEnd && yEnd < TFT_HEIGHT)
+            {
+                memset(&dispPx[yEnd * TFT_WIDTH + xStart_l], col, xEnd_l - xStart_l);
+                memset(&dispPx[yEnd * TFT_WIDTH + xStart_r], col, xEnd_r - xStart_r);
             }
         }
 
-        // Iterate the outer circle
-        r = err;
-        if (r <= y)
+        // Do outer circle things
+        r_outer = err_outer;
+        if (r_outer <= y_outer)
         {
-            err += ++y * 2 + 1; /* e_xy+e_y < 0 */
+            err_outer += ++y_outer * 2 + 1; /* e_xy+e_y < 0 */
+            newline = true;
         }
-        if (r > x || err > y) /* e_xy+e_x > 0 or no 2nd y-step */
+        if (r_outer > x_outer || err_outer > y_outer) /* e_xy+e_x > 0 or no 2nd y-step */
         {
-            err += ++x * 2 + 1; /* -> x-step now */
+            err_outer += ++x_outer * 2 + 1; /* -> x-step now */
         }
 
-        // Iterate the inner circle to match
-        while (y_inner != y)
+        // Do inner circle things, to match the outer circle
+        while ((x_inner < 0) && (y_outer != y_inner))
         {
             r_inner = err_inner;
             if (r_inner <= y_inner)
@@ -1388,7 +1491,8 @@ void drawCircleOutline(int xm, int ym, int r, int stroke, paletteColor_t col)
                 err_inner += ++x_inner * 2 + 1; /* -> x-step now */
             }
         }
-    } while (x < 0);
+
+    } while (x_outer < 0);
 }
 
 /**
@@ -1591,6 +1695,131 @@ void drawEllipseRectScaled(int x0, int y0, int x1, int y1, paletteColor_t col, i
     for (uint8_t i = 0; i < xScale * yScale; i++)
     {
         drawEllipseRectInner(x0, y0, x1, y1, col, xOrigin + i % yScale, yOrigin + i / xScale, xScale, yScale);
+    }
+}
+
+/**
+ * @brief Helper function to draw the outline of a circle segment with translation and scaling. Will not work for arcs
+ * over 180 degrees. Just draw two of them if you need a longer one.
+ *
+ * @param xm The X coordinate of the center of the circle
+ * @param ym The Y coordinate of the center of the circle
+ * @param r The radius of the arc
+ * @param startDeg The angle to start drawing in degrees. Must be between 0-359
+ * @param endDeg The angle to end drawing in degrees. Must be between 0-359
+ * @param col The color to draw
+ * @param xOrigin The X-origin, in display pixels, of the scaled pixel area
+ * @param yOrigin The Y-origin, in display pixels, of the scaled pixel area
+ * @param xScale The width of each scaled pixel
+ * @param yScale The height of each scaled pixel
+ */
+static void drawArcInner(int xm, int ym, int r, int startDeg, int endDeg, paletteColor_t col, int xOrigin, int yOrigin,
+                         int xScale, int yScale)
+{
+    // Don't draw off if off screen
+    if (((xm + r) < 0 || (xm - r) > TFT_WIDTH) || ((ym + r) < 0 || (ym - r) > TFT_HEIGHT))
+    {
+        return;
+    }
+
+    SETUP_FOR_TURBO();
+
+    int boundX1 = xOrigin + (xm + getCos1024(startDeg) * r / 1024) * xScale;
+    int boundX2 = xOrigin + (xm + getCos1024(endDeg) * r / 1024) * xScale;
+    int boundY1 = yOrigin + (ym + getSin1024(startDeg) * r / 1024) * yScale;
+    int boundY2 = yOrigin + (ym + getSin1024(endDeg) * r / 1024) * yScale;
+    int minX    = MIN(boundX1, boundX2) - 2; // TODO: Why are these offsets necessary? Rounding error somewhere?
+    int maxX    = MAX(boundX1, boundX2) + 2;
+    int minY    = MIN(boundY1, boundY2) - 2;
+    int maxY    = MAX(boundY1, boundY2) + 2;
+    // Uncomment for a debug bounding box
+    // drawRect(minX, minY, maxX, maxY, c555);
+
+    int x = -r, y = 0, err = 2 - 2 * r; /* bottom left to top right */
+    int pointX, pointY;
+    do
+    {
+        // Quadrant +x +y
+        pointX = xOrigin + (xm - x) * xScale;
+        pointY = yOrigin + (ym + y) * yScale;
+        if (pointX >= minX && pointX <= maxX && pointY >= minY && pointY <= maxY)
+        {
+            TURBO_SET_PIXEL_BOUNDS(pointX, pointY, col);
+        }
+
+        // Quadrant -x +y
+        pointX = xOrigin + (xm - y) * xScale;
+        pointY = yOrigin + (ym - x) * yScale;
+        if (pointX >= minX && pointX <= maxX && pointY >= minY && pointY <= maxY)
+        {
+            TURBO_SET_PIXEL_BOUNDS(pointX, pointY, col);
+        }
+
+        // Quadrant -x -y
+        pointX = xOrigin + (xm + x) * xScale;
+        pointY = yOrigin + (ym - y) * yScale;
+        if (pointX >= minX && pointX <= maxX && pointY >= minY && pointY <= maxY)
+        {
+            TURBO_SET_PIXEL_BOUNDS(pointX, pointY, col);
+        }
+
+        // Quadrant +x -y
+        pointX = xOrigin + (xm + y) * xScale;
+        pointY = yOrigin + (ym + x) * yScale;
+        if (pointX >= minX && pointX <= maxX && pointY >= minY && pointY <= maxY)
+        {
+            TURBO_SET_PIXEL_BOUNDS(pointX, pointY, col);
+        }
+
+        r = err;
+        if (r <= y)
+        {
+            err += ++y * 2 + 1; /* e_xy+e_y < 0 */
+        }
+        if (r > x || err > y) /* e_xy+e_x > 0 or no 2nd y-step */
+        {
+            err += ++x * 2 + 1; /* -> x-step now */
+        }
+    } while (x < 0);
+}
+
+/**
+ * @brief Draw the one pixel wide outline of an arc. Will not work for arcs over 180 degrees. Just draw two of them if
+ * you need a longer one.
+ *
+ * @param xm The X coordinate of the center of the circle
+ * @param ym The Y coordinate of the center of the circle
+ * @param r The radius of the circle
+ * @param startDeg The angle to start drawing in degrees. Must be between 0-359
+ * @param endDeg The angle to end drawing in degrees. Must be between 0-359
+ * @param col The color to draw
+ */
+void drawArc(int xm, int ym, int r, int startDeg, int endDeg, paletteColor_t col)
+{
+    drawArcInner(xm, ym, r, startDeg, endDeg, col, 0, 0, 1, 1);
+}
+
+/**
+ * @brief Draw the outline of an arc with translation and scaling. Scaling may make it wider than one pixel. Will not
+ * work for arcs over 180 degrees. Just draw two of them if you need a longer one.
+ *
+ * @param xm The X coordinate of the center of the circle
+ * @param ym The Y coordinate of the center of the circle
+ * @param r The radius of the circle
+ * @param startDeg The angle to start drawing in degrees. Must be between 0-359
+ * @param endDeg The angle to end drawing in degrees. Must be between 0-359
+ * @param col The color to draw
+ * @param xOrigin The X-origin, in display pixels, of the scaled pixel area
+ * @param yOrigin The Y-origin, in display pixels, of the scaled pixel area
+ * @param xScale The width of each scaled pixel
+ * @param yScale The height of each scaled pixel
+ */
+void drawArcScaled(int xm, int ym, int r, int startDeg, int endDeg, paletteColor_t col, int xOrigin, int yOrigin,
+                   int xScale, int yScale)
+{
+    for (uint8_t i = 0; i < xScale * yScale; i++)
+    {
+        drawArcInner(xm, ym, r, startDeg, endDeg, col, xOrigin + i % yScale, yOrigin + i / xScale, xScale, yScale);
     }
 }
 

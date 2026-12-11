@@ -58,6 +58,7 @@ void drawRoundedRect(int x0, int y0, int x1, int y1, int r, paletteColor_t fillC
 void drawTriangleOutlined(int16_t v0x, int16_t v0y, int16_t v1x, int16_t v1y, int16_t v2x, int16_t v2y,
                           paletteColor_t fillColor, paletteColor_t outlineColor);
 void drawEllipse(int xm, int ym, int a, int b, paletteColor_t col);
+void drawEllipseFilled(int xm, int ym, int a, int b, paletteColor_t col);
 void drawEllipseScaled(int xm, int ym, int a, int b, paletteColor_t col, int xOrigin, int yOrigin, int xScale,
                        int yScale);
 void drawCircle(int xm, int ym, int r, paletteColor_t col);
@@ -71,6 +72,9 @@ void drawCircleOutline(int xm, int ym, int r, int stroke, paletteColor_t col);
 void drawEllipseRect(int x0, int y0, int x1, int y1, paletteColor_t col);
 void drawEllipseRectScaled(int x0, int y0, int x1, int y1, paletteColor_t col, int xOrigin, int yOrigin, int xScale,
                            int yScale);
+void drawArc(int xm, int ym, int r, int startDeg, int endDeg, paletteColor_t col);
+void drawArcScaled(int xm, int ym, int r, int startDeg, int endDeg, paletteColor_t col, int xOrigin, int yOrigin,
+                   int xScale, int yScale);
 void drawQuadBezierSeg(int x0, int y0, int x1, int y1, int x2, int y2, paletteColor_t col);
 void drawQuadBezierSegScaled(int x0, int y0, int x1, int y1, int x2, int y2, paletteColor_t col, int xOrigin,
                              int yOrigin, int xScale, int yScale);
