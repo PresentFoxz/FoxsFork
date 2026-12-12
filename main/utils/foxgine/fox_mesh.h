@@ -27,11 +27,6 @@ typedef struct {
 } TriMesh;
 
 typedef struct {
-    Vec3f min;
-    Vec3f max;
-} MeshBounds;
-
-typedef struct {
     int a, b, c;
     Pixel_t color;
     Vec3f normal;
@@ -49,7 +44,7 @@ typedef struct {
     Mat3x3 matrix;
     bool rotated;
 
-    MeshBounds bounds;
+    AABB bounds;
     Vec3f aabb[8];
 } Mesh;
 
@@ -64,14 +59,6 @@ typedef struct {
     int animations;
 } MeshAnimations;
 
-typedef struct{
-    uint32_t magic;
-    uint16_t version;
-    uint16_t reserved;
-    uint32_t vertCount;
-    uint32_t triCount;
-} MeshHeader;
-
 typedef struct {
     Triangle_t *tris;
     int triCount;
@@ -84,13 +71,32 @@ typedef enum {
 
 typedef struct {
     int idx;
+    MODEL_SCENE type;
     float dist;
 
     ObjectType obj;
 } ObjectOrdering;
 
-void load_mesh(Mesh *meshModel, char *filename);
-void load_animation(MeshAnimations *animatedModel, char *filename);
+typedef struct {
+    Pixel_t *pixel;
+    uint16_t width, height;
+} Sprite_t;
+
+typedef struct {
+    Sprite_t *frames;
+    uint16_t frameCount;
+} SpriteAnim_t;
+
+typedef struct {
+    Sprite_t **animations;
+    uint16_t animCount;
+} SpriteAnimList_t;
+
+void load_mesh(Mesh* meshModel, const char* filename, const char* cnfsFileNames[]);
+void load_modelAnimation(MeshAnimations* animatedModel, const char* filename, const char* cnfsFileNames[]);
+
+void load_sprite(Sprite_t *sprite, char *filename);
+void load_spriteAnimation(SpriteAnimList_t *animatedSprite, char *filename);
 
 Vec3f computeNormal(Vec3f tri[3]);
 void computeMeshBounds(Mesh *mesh);

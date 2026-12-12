@@ -6,6 +6,7 @@
 #include "fox_mesh.h"
 #include "fox_draw.h"
 
+#include "models.h"
 #include "objects/entities.h"
 
 Camera_t cam;
@@ -106,9 +107,9 @@ static void init() {
 
     // objList[0] = (Objects_t){.pos = (Vec3f){0, 0, 0}, .rot = (Vec3f){0, 0, 0}, .size = (Vec3f){1, 1, 1}, .modelID = 0, .distMod = 50.0f};
 
-    load_mesh(&map, "assets/Belay/mesh/Castle.fox");
-    load_mesh(&modelObjects[0], "assets/Belay/mesh/Synth.fox");
-    load_modelAnimation(&animModels[0], "assets/Belay/mesh/lennox/lennox.vul");
+    load_mesh(&map, "mesh/Castle.fox", cnfsFileNames);
+    load_mesh(&modelObjects[0], "mesh/Synth.fox", cnfsFileNames);
+    load_modelAnimation(&animModels[0], "mesh/lennox/lennox.vul", cnfsFileNames);
     add_objCount(objMax + entMax + 1);
 
     resetCollisionSurface();

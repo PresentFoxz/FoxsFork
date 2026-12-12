@@ -30,7 +30,7 @@ Vec3f computeNormal(Vec3f tri[3]) {
 }
 
 void computeMeshBounds(Mesh *mesh) {
-    MeshBounds bounds = {
+    AABB bounds = {
         .min = { FLT_MAX, FLT_MAX, FLT_MAX },
         .max = { -FLT_MAX, -FLT_MAX, -FLT_MAX }
     };
@@ -55,20 +55,12 @@ void computeMeshBounds(Mesh *mesh) {
     mesh->bounds = bounds;
 }
 
-void load_mesh(Mesh *meshModel, char *filename) {
-    #ifdef PLAYDATE_SDK
-    FileType *file = pd->file->open(filename, kFileRead | kFileReadData);
-    if(!file) {
-        pd->system->logToConsole("Failed to open %s\n", filename);
-        return;
-    }
-    #else
-    FileType *file = fopen(filename, "r");
-    if(!file) {
-        printf("Failed to open %s\n", filename);
-        return;
-    }
-    #endif
+bool load_meshID(Mesh *meshModel, cnfsFileIdx_t fileIdx) {
+    if (!meshModel) return false;
+    *meshModel = (Mesh){0};
+
+    FileType* file = fox_fopen(fileIdx);
+    if (!file) return false;
 
     int verts = 0;
     int tris = 0;
@@ -79,17 +71,26 @@ void load_mesh(Mesh *meshModel, char *filename) {
         if(line[0] == 'f') tris++;
     }
 
-    #ifdef PLAYDATE_SDK
-    pd->file->seek(file, 0, SEEK_SET);
-    #else
-    rewind(file);
-    #endif
+    fox_rewind(file);
 
     meshModel->vertCount = verts;
     meshModel->triCount = tris;
 
     meshModel->verts = fox_malloc(sizeof(Vec3f) * verts);
     meshModel->tris = fox_malloc(sizeof(TriIndex) * tris);
+
+    if ((verts > 0 && !meshModel->verts) || (tris > 0 && !meshModel->tris)) {
+        printf("Failed to allocate mesh: verts=%d, tris=%d\n", verts, tris);
+
+        fox_free(meshModel->verts);
+        fox_free(meshModel->tris);
+
+        meshModel->verts = NULL;
+        meshModel->tris = NULL;
+
+        fox_fclose(file);
+        return false;
+    }
 
     int vi = 0;
     int ti = 0;
@@ -160,72 +161,140 @@ void load_mesh(Mesh *meshModel, char *filename) {
 
     computeMeshBounds(meshModel);
     
-    #ifdef PLAYDATE_SDK
-    pd->file->close(file);
-    pd->system->logToConsole("Grabbed Mesh: %s | Tri Count: %d\n", filename, meshModel->triCount);
-    #else
-    fclose(file);
-    printf("Grabbed Mesh: %s | Tri Count: %d\n", filename, meshModel->triCount);
-    #endif
+    fox_fclose(file);
+    return true;
 }
 
-void load_animation(MeshAnimations *animatedModel, char *filename) {
-    if (!animatedModel || !filename) return;
+static void free_modelAnimation(MeshAnimations* animatedModel) {
+    if (!animatedModel) return;
+
+    if (animatedModel->ModelAnimations) {
+        for (int i = 0; i < animatedModel->animations; i++) {
+            MeshFrame* frames = animatedModel->ModelAnimations[i];
+
+            if (frames) {
+                for (int j = 0; j < animatedModel->frameCounts[i]; j++) {
+                    fox_free(frames[j].ModelFrame.verts);
+                    fox_free(frames[j].ModelFrame.tris);
+                }
+
+                fox_free(frames);
+            }
+        }
+    }
+
+    fox_free(animatedModel->ModelAnimations);
+    fox_free(animatedModel->frameCounts);
 
     animatedModel->ModelAnimations = NULL;
     animatedModel->frameCounts = NULL;
     animatedModel->animations = 0;
+}
 
-    #ifdef PLAYDATE_SDK
-    FileType *file = pd->file->open(filename, kFileRead | kFileReadData);
-    if(!file) {
-        pd->system->logToConsole("Failed to open %s\n", filename);
-        return;
-    }
-    #else
-    FileType *file = fopen(filename, "r");
-    if(!file) {
-        printf("Failed to open %s\n", filename);
-        return;
-    }
-    #endif
+/*
+void load_sprite(Sprite_t *sprite, char *filename) {
+    FileType *file = fox_fopen(filename);
+    if (!file) return;
+
+    Pixel_t *pixels;
+    uint16_t width = 0;
+    uint16_t height = 0;
+    size_t pixel_index = 0;
+
+    pixels = fox_malloc(width * height * sizeof(Pixel_t));
 
     char line[128];
-    int animCount = 0;
     while(fox_fgets(line, sizeof(line), file)) {
+        unsigned int w, h;
+        if (sscanf(line, "size %u %u", &w, &h) == 2) {
+            if (w == 0 || h == 0 || w > UINT16_MAX || h > UINT16_MAX || (size_t)w > SIZE_MAX / (size_t)h || (size_t)w * h > SIZE_MAX / sizeof(Pixel_t)) break;
+
+            width = (uint16_t)w;
+            height = (uint16_t)h;
+
+            pixels = fox_malloc((size_t)width * height * sizeof(Pixel_t));
+            if (!pixels) break;
+
+            continue;
+        }
+
+        unsigned int r, g, b, a;
+        if (sscanf(line, "p %u %u %u %u", &r, &g, &b, &a) == 3) {
+            if (!pixels || pixel_index >= (size_t)width * height) break;
+            if (r > 255 || g > 255 || b > 255) break;
+
+            Color_t color = {
+                (uint8_t)r,
+                (uint8_t)g,
+                (uint8_t)b,
+                (uint8_t)a
+            };
+            pixels[pixel_index++] = color_to_pixel(color);
+        }
+    }
+}
+
+void load_spriteAnimation(SpriteAnimList_t *animatedSprite, char *filename) {
+    if (!animatedSprite || !filename) return;
+
+    animatedSprite->animations = NULL;
+    animatedSprite->animCount = 0;
+
+    return;
+}
+*/
+
+void load_mesh(Mesh* meshModel, const char* filename, const char* cnfsFileNames[]) {
+    if (!meshModel) return;
+
+    int index = fox_findModel(filename, cnfsFileNames);
+
+    if (index < 0) {
+        printf("Model not found: %s\n", filename ? filename : "(null)");
+        return;
+    }
+
+    if (!load_meshID(meshModel, (cnfsFileIdx_t)index)) printf("Failed to load model: %s\n", filename);
+}
+
+void load_modelAnimation(MeshAnimations* animatedModel, const char* filename, const char* cnfsFileNames[]) {
+    if (!animatedModel || !filename) return;
+    *animatedModel = (MeshAnimations){0};
+    int index = fox_findModel(filename, cnfsFileNames);
+
+    if (index < 0) {
+        printf("Animation file not found: %s\n", filename);
+        return;
+    }
+
+    FileType* file = fox_fopen((cnfsFileIdx_t)index);
+
+    if (!file) {
+        printf("Could not open animation: %s\n", filename);
+        return;
+    }
+
+    char line[256];
+    int animCount = 0;
+    while (fox_fgets(line, sizeof(line), file)) {
         if (sscanf(line, "Animations %d", &animCount) == 1) break;
     }
 
     if (animCount <= 0) {
-        #ifdef PLAYDATE_SDK
-        pd->system->logToConsole("No animations found in: %s\n", filename);
-        pd->file->close(file);
-        #else
-        printf("No animations found in: %s\n", filename);
-        fclose(file);
-        #endif
+        printf("No animations found: %s\n", filename);
+        fox_fclose(file);
         return;
     }
 
-    #ifdef PLAYDATE_SDK
-    pd->file->seek(file, 0, SEEK_SET);
-    #else
-    rewind(file);
-    #endif
-
-    animatedModel->ModelAnimations = fox_malloc(sizeof(MeshFrame *) * animCount);
+    animatedModel->ModelAnimations = fox_malloc(sizeof(MeshFrame*) * animCount);
     animatedModel->frameCounts = fox_malloc(sizeof(int) * animCount);
 
     if (!animatedModel->ModelAnimations || !animatedModel->frameCounts) {
         fox_free(animatedModel->ModelAnimations);
         fox_free(animatedModel->frameCounts);
 
-        #ifdef PLAYDATE_SDK
-        pd->file->close(file);
-        #else
-        fclose(file);
-        #endif
-
+        *animatedModel = (MeshAnimations){0};
+        fox_fclose(file);
         return;
     }
 
@@ -236,25 +305,33 @@ void load_animation(MeshAnimations *animatedModel, char *filename) {
         animatedModel->frameCounts[i] = 0;
     }
 
+    fox_rewind(file);
+
     int animIndex = -1;
     int currFrame = 0;
-    while(fox_fgets(line, sizeof(line), file)) {
+
+    while (fox_fgets(line, sizeof(line), file)) {
         int frameCount;
 
         if (sscanf(line, "StartAnim %d", &frameCount) == 1) {
             animIndex++;
-            if (animIndex >= animCount || frameCount <= 0) break;
+            if (animIndex >= animCount || frameCount <= 0) {
+                printf("Invalid animation definition: index=%d, frames=%d\n", animIndex, frameCount);
+                break;
+            }
+            MeshFrame* frames = fox_malloc(sizeof(MeshFrame) * frameCount);
 
-            animatedModel->ModelAnimations[animIndex] = fox_malloc(sizeof(MeshFrame) * frameCount);
-
-            if (!animatedModel->ModelAnimations[animIndex]) break;
-            animatedModel->frameCounts[animIndex] = frameCount;
-            currFrame = 0;
-
-            for (int i=0; i < frameCount; i++) {
-                animatedModel->ModelAnimations[animIndex][i] = (MeshFrame){0};
+            if (!frames) {
+                printf("Failed to allocate frames for animation %d\n", animIndex);
+                break;
             }
 
+            animatedModel->ModelAnimations[animIndex] = frames;
+            animatedModel->frameCounts[animIndex] = frameCount;
+
+            for (int i = 0; i < frameCount; i++) frames[i] = (MeshFrame){0};
+
+            currFrame = 0;
             continue;
         }
 
@@ -263,24 +340,31 @@ void load_animation(MeshAnimations *animatedModel, char *filename) {
             continue;
         }
 
-        char modelFile[256];
+        char modelFile[257];
         int heldFrameCount;
         if (sscanf(line, "Frame %256s %d", modelFile, &heldFrameCount) == 2) {
-            if (animIndex < 0 || animIndex >= animCount || currFrame >= animatedModel->frameCounts[animIndex]) continue;
+            if (animIndex < 0 || animIndex >= animCount) continue;
 
-            MeshFrame *frame = &animatedModel->ModelAnimations[animIndex][currFrame];
+            if (currFrame >= animatedModel->frameCounts[animIndex]) continue;
+
+            MeshFrame* frame = &animatedModel->ModelAnimations[animIndex][currFrame];
+
             frame->heldFrameCount = heldFrameCount;
 
-            load_mesh(&frame->ModelFrame, modelFile);
+            int modelIndex = fox_findModel(modelFile, cnfsFileNames);
+            if (modelIndex < 0) {
+                printf("Animation frame model not found: %s\n", modelFile);
+                currFrame++;
+                continue;
+            }
+
+            if (!load_meshID(&frame->ModelFrame, (cnfsFileIdx_t)modelIndex)) {
+                printf("Failed to load animation frame: %s\n", modelFile);
+            }
 
             currFrame++;
-            continue;
         }
     }
 
-    #ifdef PLAYDATE_SDK
-    pd->file->close(file);
-    #else
-    fclose(file);
-    #endif
+    fox_fclose(file);
 }
