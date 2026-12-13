@@ -21,9 +21,9 @@ typedef struct {
 } FileType;
 typedef paletteColor_t Pixel_t;
 
-static inline void* fox_realloc(void* ptr, size_t size) { return realloc(ptr, size); }
-static inline void* fox_malloc(size_t size) { return malloc(size); }
-static inline void fox_free(void* ptr) { free(ptr); }
+static inline void* fox_realloc(void* ptr, size_t size) { return heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM); }
+static inline void* fox_malloc(size_t size) { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
+static inline void fox_free(void* ptr) { heap_caps_free(ptr); }
 
 extern const int MAIN_SCREEN_W;
 extern const int MAIN_SCREEN_H;

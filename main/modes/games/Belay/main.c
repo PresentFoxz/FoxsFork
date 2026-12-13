@@ -67,6 +67,8 @@ swadgeMode_t BelayMode = {
 };
 
 static void enterMode(void) {
+    led_t leds[CONFIG_NUM_LEDS] = {0};
+    setLeds(leds, CONFIG_NUM_LEDS);
     printf("Enter Mode!");
 }
 
@@ -207,4 +209,6 @@ static void mainFunction(int64_t elapsedUs) {
     camera_update_frustum(&cam, ASPECT_RATIO);
 
     draw_tris(cam, objList, entList, player, animSprites, animModels, modelObjects);
+
+    DRAW_FPS_COUNTER((*getSysFont()));
 }

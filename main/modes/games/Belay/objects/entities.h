@@ -14,19 +14,19 @@ static void debugTouch(void) {
 
     uint8_t count = getTouchLinear(touches, 2);
 
-    printf(
-        "count=%u | RIGHT[0]: touched=%d pos=%d intensity=%d | "
-        "LEFT[1]: touched=%d pos=%d intensity=%d\n",
-        count,
+    // printf(
+    //     "count=%u | RIGHT[0]: touched=%d pos=%d intensity=%d | "
+    //     "LEFT[1]: touched=%d pos=%d intensity=%d\n",
+    //     count,
 
-        touches[0].touched,
-        touches[0].position,
-        touches[0].intensity,
+    //     touches[0].touched,
+    //     touches[0].position,
+    //     touches[0].intensity,
 
-        touches[1].touched,
-        touches[1].position,
-        touches[1].intensity
-    );
+    //     touches[1].touched,
+    //     touches[1].position,
+    //     touches[1].intensity
+    // );
 }
 
 static bool hadTouchX = false;
@@ -72,7 +72,7 @@ static void rotate_camera(Camera_t *cam) {
         hadTouchY = false;
     }
 
-    printf("T0 touched=%d pos=%d | T1 touched=%d pos=%d\n", touch[0].touched, touch[0].position, touch[1].touched, touch[1].position);
+    // printf("T0 touched=%d pos=%d | T1 touched=%d pos=%d\n", touch[0].touched, touch[0].position, touch[1].touched, touch[1].position);
 }
 
 static buttonState_t button_inputs() {
